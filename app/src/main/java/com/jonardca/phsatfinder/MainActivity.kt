@@ -74,3 +74,158 @@ class MainActivity : AppCompatActivity(), SensorEventListener, LocationListener 
             networkRow.addView(btn)
         }
         updateSelectedButton(0)
+
+        val camRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(4, 12, 4, 0)
+        }
+
+        val btnCameraToggle = Button(this).apply {
+            text = "SKY CAM: OFF"
+            textSize = 12f
+            setBackgroundColor(Color.parseColor("#21262D"))
+            setTextColor(Color.parseColor("#58A6FF"))
+            setOnClickListener {
+                val enable = !satCanvasView.isCameraMode
+                if (enable && ActivityCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                    ActivityCompat.requestPermissions(this@MainActivity, arrayOf(Manifest.permission.CAMERA), 102)
+                    return@setOnClickListener
+                }
+                satCanvasView.isCameraMode = enable
+                text = if (enable) "SKY CAM: ON" else "SKY CAM: OFF"
+                textureView.visibility = if (enable) View.VISIBLE else View.GONE
+                if (enable) startCameraPreview() else stopCameraPreview()
+                satCanvasView.invalidate()
+            }
+        }
+        camRow.addView(btnCameraToggle)
+        topContainer.addView(networkRow)
+        topContainer.addView(camRow)
+
+        root.addView(textureView)
+        root.addView(satCanvasView)
+        root.addView(topContainer)
+        setContentView(root)
+
+        sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        rotationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        requestPermissionsAndStartGps()
+    }
+
+    private fun updateSelectedButton(selectedIndex: Int) {
+        satButtons.forEachIndexed { idx, btn ->
+            if (idx == selectedIndex) {
+                btn.setBackgroundColor(Color.parseColor("#1F6FEB"))
+                btn.setTextColor(Color.WHITE)
+            } else {
+                btn.setBackgroundColor(Color.parseColor("#21262D"))
+                btn.setTextColor(Color.parseColor("#8B949E"))
+            }
+        }
+    }
+
+    private fun requestPermissionsAndStartGps() {
+        val perms = arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.CAMERA)
+        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, perms, 101)
+            return
+        }
+        try {
+            locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2000L, 5f, this)
+            locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let { onLocationChanged(it) }
+        } catch (_: Exception) {}
+    }
+
+    private var lastLat = 8.4542
+    private var lastLon = 124.6319
+
+    override fun onLocationChanged(location: Location) {
+        lastLat = location.latitude
+        lastLon = location.longitude
+        satCanvasView.gpsStatus = String.format("GPS LOCKED: %.4f°N, %.4f°E", lastLat, lastLon)
+        recalculateTarget()
+    }
+
+    private fun recalculateTarget() {
+        val sat = satCanvasView.targetSatellite
+        satCanvasView.alignment = SatelliteMath.calculateAlignment(lastLat, lastLon, sat.orbitalLongitude)
+        satCanvasView.invalidate()
+    }
+
+    override fun onSensorChanged(event: SensorEvent) {
+        if (event.sensor.type == Sensor.TYPE_ROTATION_VECTOR) {
+            val rotMatrix = FloatArray(9)
+            val remappedMatrix = FloatArray(9)
+            val orientation = FloatArray(3)
+            SensorManager.getRotationMatrixFromVector(rotMatrix, event.values)
+            SensorManager.remapCoordinateSystem(rotMatrix, SensorManager.AXIS_X, SensorManager.AXIS_Z, remappedMatrix)
+            SensorManager.getOrientation(remappedMatrix, orientation)
+
+            val rawAzimuth = ((Math.toDegrees(orientation[0].toDouble()) + 360.0) % 360.0).toFloat()
+            val rawElevation = (-Math.toDegrees(orientation[1].toDouble())).toFloat()
+            val roll = Math.toDegrees(orientation[2].toDouble()).toFloat()
+
+            val alpha = 0.15f
+            val azDelta = ((rawAzimuth - smoothAzimuth + 540f) % 360f) - 180f
+            smoothAzimuth = (smoothAzimuth + alpha * azDelta + 360f) % 360f
+            smoothElevation += alpha * (rawElevation - smoothElevation)
+
+            satCanvasView.currentAzimuth = smoothAzimuth
+            satCanvasView.currentElevation = smoothElevation
+            satCanvasView.currentRoll = roll
+            satCanvasView.invalidate()
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    private fun startCameraPreview() {
+        if (!textureView.isAvailable) {
+            textureView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) = openCamera()
+                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+                override fun onSurfaceTextureDestroyed(st: SurfaceTexture) = true
+                override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+            }
+        } else openCamera()
+    }
+
+    private fun openCamera() {
+        val manager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        val camId = manager.cameraIdList.firstOrNull() ?: return
+        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
+        manager.openCamera(camId, object : CameraDevice.StateCallback() {
+            override fun onOpened(camera: CameraDevice) {
+                cameraDevice = camera
+                val surface = Surface(textureView.surfaceTexture)
+                val builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply { addTarget(surface) }
+                camera.createCaptureSession(listOf(surface), object : CameraCaptureSession.StateCallback() {
+                    override fun onConfigured(session: CameraCaptureSession) {
+                        captureSession = session
+                        session.setRepeatingRequest(builder.build(), null, null)
+                    }
+                    override fun onConfigureFailed(session: CameraCaptureSession) {}
+                }, null)
+            }
+            override fun onDisconnected(camera: CameraDevice) { camera.close() }
+            override fun onError(camera: CameraDevice, error: Int) { camera.close() }
+        }, null)
+    }
+
+    private fun stopCameraPreview() {
+        captureSession?.close(); captureSession = null
+        cameraDevice?.close(); cameraDevice = null
+    }
+
+    override fun onResume() {
+        super.onResume()
+        rotationSensor?.let { sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        sensorManager.unregisterListener(this)
+        stopCameraPreview()
+    }
+}
