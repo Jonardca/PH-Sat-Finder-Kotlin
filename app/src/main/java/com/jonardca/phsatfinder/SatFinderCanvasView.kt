@@ -12,7 +12,7 @@ class SatFinderCanvasView(context: Context) : View(context) {
     var currentRoll: Float = 0f
 
     var targetSatellite: SatelliteTarget = SatelliteMath.PH_SATELLITES[0]
-    var alignment: DishAlignment = SatelliteMath.calculateAlignment(8.4542, 124.6319, 108.2) // Default CDO coords hanggang mag-lock GPS
+    var alignment: DishAlignment = SatelliteMath.calculateAlignment(8.4542, 124.6319, 108.2)
     var gpsStatus: String = "GPS: Searching (Default CDO)..."
     var isCameraMode: Boolean = false
 
@@ -33,7 +33,7 @@ class SatFinderCanvasView(context: Context) : View(context) {
     }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
-        textSize = 42f
+        textSize = 40f
         typeface = Typeface.MONOSPACE
     }
     private val subTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -50,13 +50,12 @@ class SatFinderCanvasView(context: Context) : View(context) {
         val w = width.toFloat()
         val h = height.toFloat()
         val cx = w / 2f
-        val cy = h / 2f
+        val cy = h / 2f + 40f
 
         if (!isCameraMode) {
             canvas.drawRect(0f, 0f, w, h, bgPaint)
         }
 
-        // Compute angular differences (-180 to +180)
         var diffAz = ((alignment.azimuth.toFloat() - currentAzimuth + 540f) % 360f) - 180f
         val diffEl = alignment.elevation.toFloat() - currentElevation
 
@@ -70,31 +69,26 @@ class SatFinderCanvasView(context: Context) : View(context) {
         targetPaint.color = activeColor
         crosshairPaint.color = if (isLocked) Color.parseColor("#00E676") else Color.WHITE
 
-        // Outer Radar Rings
-        val radius = w * 0.36f
+        val radius = w * 0.35f
         canvas.drawCircle(cx, cy, radius, ringPaint)
         canvas.drawCircle(cx, cy, radius * 0.5f, ringPaint)
 
-        // Center Crosshair
         canvas.drawLine(cx - 60f, cy, cx + 60f, cy, crosshairPaint)
         canvas.drawLine(cx, cy - 60f, cx, cy + 60f, crosshairPaint)
         canvas.drawCircle(cx, cy, 45f, crosshairPaint)
 
-        // Satellite Target Ball position (8 pixels per degree)
         val pxPerDeg = 8f
         val targetX = (cx + diffAz * pxPerDeg).coerceIn(cx - radius, cx + radius)
         val targetY = (cy - diffEl * pxPerDeg).coerceIn(cy - radius, cy + radius)
-
         canvas.drawCircle(targetX, targetY, 28f, targetPaint)
 
-        // Top HUD Info
-        val pad = 48f
+        // Ibinaba ang HUD info para hindi matakpan ng 2-row buttons sa itaas
+        val pad = 40f
         textPaint.color = Color.parseColor("#58A6FF")
-        canvas.drawText("${targetSatellite.provider} - ${targetSatellite.name}", pad, 170f, textPaint)
-        canvas.drawText(gpsStatus, pad, 220f, subTextPaint)
+        canvas.drawText("${targetSatellite.provider} - ${targetSatellite.name}", pad, 310f, textPaint)
+        canvas.drawText(gpsStatus, pad, 360f, subTextPaint)
 
-        // Bottom Telemetry Panel
-        val bottomY = h - 260f
+        val bottomY = h - 250f
         textPaint.color = activeColor
         val statusLabel = if (isLocked) "LOCKED! SIGNAL ALIGNED" else "MOVE DISH TOWARD DOT"
         canvas.drawText(statusLabel, pad, bottomY, textPaint)
